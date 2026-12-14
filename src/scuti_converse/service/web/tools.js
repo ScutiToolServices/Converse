@@ -143,10 +143,19 @@ function renderServers() {
   }
 }
 
-/** Apply the listing from any admin reply and drop in-flight marking. */
+/** Apply the listing from any admin reply; keep keyboard focus on the same tick box. */
 function applyListing(data) {
+  const active = document.activeElement;
+  const key = active instanceof HTMLInputElement && active.type === "checkbox"
+    ? `${active.dataset.server}\u0000${active.dataset.tool}`
+    : null;
   servers = data.servers;
   renderServers();
+  if (key) {
+    const again = [...document.querySelectorAll('#servers-list input[type=checkbox]')]
+      .find((check) => `${check.dataset.server}\u0000${check.dataset.tool}` === key);
+    again?.focus();
+  }
 }
 
 /* ---- Change one server (tick boxes) ---- */
