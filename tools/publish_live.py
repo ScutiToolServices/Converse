@@ -5,7 +5,10 @@ your working tree, index and current branch are never touched. The commit's
 parent is the remote `live` tip, so the push is a normal fast-forward.
 
 A plain publish only updates `live` (use it for tests). --release also tags the
-source commit vX.Y.Z and the live commit live-vX.Y.Z, X.Y.Z being the VERSION file.
+source commit vX.Y.Z and the live commit live-vX.Y.Z (X.Y.Z being the VERSION file),
+moves the `release` branch there, and makes the GitHub Release vX.Y.Z holding the
+package (wheel) and the service (ZIP). It needs `uv` and a signed-in `gh`.
+
 A version already released with different live files is refused: bump VERSION, or
 add --replace to move that version's tags while it is not officially released yet.
 
@@ -19,30 +22,39 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-# Everything the image builds from and the compose/nginx files that run it. Add a path here when a service is added.
+# Everything the image builds from and the compose file that runs it. Add a path here when a service is added.
 DEPLOY_PATHS = [
     "Dockerfile",
+    ".dockerignore",
     "docker-compose.yml",
     ".env.example",
     "VERSION",
     "pyproject.toml",
     "uv.lock",  # the Dockerfile copies it: `uv sync --frozen`
-    "src",
-    "web",
+    "src/scuti_converse",  # package and service (service/ includes web/ and icons/)
     "README.md",
     "deployment.md",  # README links to it
     "CHANGELOG.md",  # README links to it
-    "docs",  # README links to it
+    "docs/purpose.md",
+    "docs/guide-web-ui.md",
+    "docs/guide-no-docker-same-device.md",
+    "docs/guide-docker-same-device.md",
+    "docs/guide-docker-deployment-device.md",
 ]
-# Left out of live: Python tests/ folders are not built into the image.
-EXCLUDE_DIRS = {"tests"}
-EXCLUDE_PREFIXES: tuple[str, ...] = ()
+PACKAGE_ASSETS = {
+    "service/web/index.html", "service/web/talk.js", "service/web/talk.css",
+    "service/icons/icon.png", "service/icons/service-icon.png",
+}
+PACKAGE_ROOT = PurePosixPath("src/scuti_converse")
 BRANCH = "live"
+RELEASE_BRANCH = "release"  # moves only on --release; consumers build from it
+NAME = "Converse"
 REMOTE = "origin"
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -67,27 +79,74 @@ def remote_live_tip() -> str | None:
     return tip
 
 
+def deploy_entry(entry: str) -> bool:
+    metadata, name = entry.split("\t", 1)
+    if metadata.split()[0] not in {"100644", "100755"}:
+        return False
+    path = PurePosixPath(name)
+    if not path.is_relative_to(PACKAGE_ROOT):
+        return name in DEPLOY_PATHS
+    relative = path.relative_to(PACKAGE_ROOT)
+    return relative.as_posix() in PACKAGE_ASSETS or (
+        relative.parent in {PurePosixPath("."), PurePosixPath("service")}
+        and relative.suffix == ".py"
+        and relative.stem.isidentifier()
+    )
+
+
 def build_tree(source: str) -> str:
     """Write a tree holding only DEPLOY_PATHS from `source`, using a throwaway index."""
     kept = [
         line
-        for line in git("ls-tree", "-r", source, "--", *DEPLOY_PATHS).splitlines()
-        if not (
-            line.split("\t", 1)[1].startswith(EXCLUDE_PREFIXES)
-            or EXCLUDE_DIRS.intersection(line.split("\t", 1)[1].split("/")[:-1])
-        )
+        for line in git("ls-tree", "-rz", source, "--", *DEPLOY_PATHS).split("\0")
+        if line and deploy_entry(line)
     ]
-    listing = "\n".join(kept)
-    if not listing:
-        sys.exit(f"None of the deploy paths exist in {source}.")
-    present = {line.split("\t", 1)[1] for line in listing.splitlines()}
+    present = {line.split("\t", 1)[1] for line in kept}
+    required = {
+        "Dockerfile", ".dockerignore", "docker-compose.yml",
+        ".env.example", "VERSION", "pyproject.toml", "uv.lock",
+        "src/scuti_converse/__init__.py", "src/scuti_converse/service/run.py",
+        *(f"{PACKAGE_ROOT}/{name}" for name in PACKAGE_ASSETS),
+    }
+    if missing := required - present:
+        sys.exit(f"Missing required deploy files in {source}: {', '.join(sorted(missing))}.")
     for path in DEPLOY_PATHS:
         if not any(p == path or p.startswith(path + "/") for p in present):
             print(f"warning: {path} not found in {source}", file=sys.stderr)
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
-        git("update-index", "--add", "--index-info", env=env, stdin=listing + "\n")
+        git("update-index", "--add", "-z", "--index-info", env=env, stdin="\0".join(kept) + "\0")
         return git("write-tree", env=env)
+
+
+def run(*args: str, cwd: Path = ROOT, check: bool = True) -> bool:
+    ok = subprocess.run(args, cwd=cwd).returncode == 0
+    if check and not ok:
+        sys.exit(f"{' '.join(args)} failed.")
+    return ok
+
+
+def build_assets(tree: str, version: str, out: Path) -> list[str]:
+    """Build the wheel and service ZIP from the same filtered tree."""
+    package_source = out / "source"
+    git("archive", "--format=zip", "-o", str(out / "source.zip"), tree)
+    shutil.unpack_archive(out / "source.zip", package_source)
+    run("uv", "build", "--wheel", "--out-dir", str(out), cwd=package_source)
+    wheel = next(out.glob("*.whl"), None)
+    if wheel is None or f"-{version}-" not in wheel.name:
+        sys.exit(f"The wheel is not version {version}: make pyproject.toml match VERSION.")
+    service = out / f"{NAME}-{version}-service.zip"
+    git("archive", "--format=zip", f"--prefix={NAME}-{version}/", "-o", str(service), tree)
+    return [str(wheel), str(service)]
+
+
+def publish_release(version: str, assets: list[str]) -> None:
+    """Create the GitHub Release, or replace its files when it exists (a failed run, or --replace)."""
+    tag = f"v{version}"
+    if run("gh", "release", "view", tag, check=False):
+        run("gh", "release", "upload", tag, *assets, "--clobber")
+    else:
+        run("gh", "release", "create", tag, *assets, "--verify-tag", "--title", f"{NAME} {version}", "--generate-notes")
 
 
 def main() -> None:
@@ -107,13 +166,22 @@ def main() -> None:
 
     source_tag = live_tag = None
     if args.release:
+        # A source tag would publish the full commit and its history if it were local-only.
+        git("fetch", "--quiet", REMOTE, "refs/heads/main")
+        if git("merge-base", source_sha, "FETCH_HEAD") != source_sha:
+            sys.exit("Release source must already be on remote main.")
         version = git("show", f"{source_sha}:VERSION").strip()
         source_tag, live_tag = f"v{version}", f"live-v{version}"
         released = git("ls-remote", "--tags", REMOTE, f"refs/tags/{live_tag}^{{}}").split()
         if released and not args.replace and (changed or released[0] != parent):
             sys.exit(f"{live_tag} is already released with different files. Bump VERSION, commit, then release again.")
         if released and not args.replace:
-            print(f"{live_tag} is already released.")
+            print(f"{live_tag} is already released; checking the branch and the GitHub Release.")
+            if not args.dry_run:
+                with tempfile.TemporaryDirectory() as tmp:
+                    assets = build_assets(tree, version, Path(tmp))
+                    git("push", REMOTE, f"{parent}:refs/heads/{RELEASE_BRANCH}")
+                    publish_release(version, assets)
             return
     if not changed and not args.release:
         print(f"{BRANCH} is already up to date.")
@@ -126,17 +194,25 @@ def main() -> None:
             print(f"dry run: would commit '{message}' on top of {parent[:8] if parent else 'nothing (new branch)'}")
         if live_tag:
             print(f"dry run: would tag {source_sha[:8]} as {source_tag} and the live commit as {live_tag}")
+            with tempfile.TemporaryDirectory() as tmp:
+                names = [Path(a).name for a in build_assets(tree, version, Path(tmp))]
+            print(f"dry run: would move {RELEASE_BRANCH} and release {', '.join(names)}")
         return
 
-    commit = git("commit-tree", tree, *(["-p", parent] if parent else []), "-m", message) if changed else parent
-    refs = [f"{commit}:refs/heads/{BRANCH}"] if changed else []
-    if live_tag:
-        # -f and the + below move existing tags; the check above only lets that through with --replace.
-        git("tag", "-f", "-a", source_tag, source_sha, "-m", source_tag)
-        git("tag", "-f", "-a", live_tag, commit, "-m", live_tag)
-        refs += [f"+refs/tags/{source_tag}", f"+refs/tags/{live_tag}"]
-    git("push", REMOTE, *refs)
-    print(f"pushed {commit[:8]} to {REMOTE}/{BRANCH}" + (f", tagged {source_tag} and {live_tag}" if live_tag else ""))
+    with tempfile.TemporaryDirectory() as tmp:
+        assets = build_assets(tree, version, Path(tmp)) if live_tag else []
+        commit = git("commit-tree", tree, *(["-p", parent] if parent else []), "-m", message) if changed else parent
+        refs = [f"{commit}:refs/heads/{BRANCH}"] if changed else []
+        if live_tag:
+            git("tag", "-f", "-a", source_tag, source_sha, "-m", source_tag)
+            git("tag", "-f", "-a", live_tag, commit, "-m", live_tag)
+            prefix = "+" if args.replace else ""
+            refs += [f"{prefix}refs/tags/{source_tag}", f"{prefix}refs/tags/{live_tag}",
+                     f"{commit}:refs/heads/{RELEASE_BRANCH}"]
+        git("push", "--atomic", REMOTE, *refs)
+        print(f"pushed {commit[:8]} to {REMOTE}/{BRANCH}" + (f", tagged {source_tag} and {live_tag}" if live_tag else ""))
+        if live_tag:
+            publish_release(version, assets)
 
 
 if __name__ == "__main__":

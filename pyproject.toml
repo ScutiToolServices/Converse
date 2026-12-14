@@ -1,20 +1,25 @@
 [project]
-name = "converse"
-version = "1.0.0"
-description = "Live voice conversation service: speech to text, chat model, text to speech"
-requires-python = ">=3.11"
-dependencies = [
+name = "scuti-converse"
+version = "2.0.0"
+description = "Voice agent: speaks, listens, can be interrupted, and can call tools"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.27"]
+
+[project.optional-dependencies]
+builtin = [
+    "scuti-stt-whisper @ https://github.com/ScutiModelLibraries/scuti_stt_whisper/archive/8c656ac90ebc7bfda84953d1280dedca4628cc0a.tar.gz",
+    "scuti-ollama @ https://github.com/ScutiModelLibraries/scuti_ollama/archive/55e94db4754fc1401fd20a17bd8a219fb1fbeb9b.tar.gz",
+    "scuti-tts-piper @ https://github.com/ScutiModelLibraries/scuti_tts_piper/archive/8a645259604bbe36c6263daa2b0dc02a24557e74.tar.gz",
+]
+tools = ["mcp==1.28.0"]
+service = [
+    "scuti-tool-common @ https://github.com/ScutiToolServices/ToolCommon/archive/a2700680b7139393b28e45299ecfeb0d8eb99e81.tar.gz",
     "mcp==1.28.0",
     "pydantic==2.13.4",
     "uvicorn==0.49.0",
-    "websockets>=13.0",
     "python-dotenv==1.2.2",
-    "httpx>=0.27",
+    "starlette",
 ]
-
-[project.optional-dependencies]
-# main-voice gate (src/voicegate.py); `uv sync --extra voice`
-voice = ["numpy>=1.26", "onnxruntime>=1.18"]
 
 [dependency-groups]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24"]
@@ -23,9 +28,15 @@ dev = ["pytest>=8.0", "pytest-asyncio>=0.24"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.metadata]
+allow-direct-references = true
+
 [tool.hatch.build.targets.wheel]
-packages = ["src"]
+packages = ["src/scuti_converse"]
+
+[project.scripts]
+converse = "scuti_converse.service.run:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-pythonpath = ["."]
+pythonpath = ["src"]
