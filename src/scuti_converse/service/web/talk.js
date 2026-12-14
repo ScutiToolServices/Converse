@@ -42,6 +42,7 @@ let playAt = 0;
 let playing = [];
 let sessionState = "off";   // off | starting | open
 let sessionVersion = 0;     // bumped by every endSession; stale events are ignored
+let lastError = "";         // why the server is about to close, if it said
 
 const WORKLET = `
 class Frames extends AudioWorkletProcessor {
@@ -171,10 +172,12 @@ function handleEvent(message) {
       addToolEntry(message.name, message.status);
       break;
     case "turn_end":
-      say("Listening. Speak when you like.", "listening");
+      if (!$("state").classList.contains("error")) say("Listening. Speak when you like.", "listening");
       break;
     case "error":
-      endSession(message.message || "The session hit an error.", "error");
+      // A failed turn leaves the session open; a limit is followed by the server closing it.
+      lastError = message.message || "The session hit an error.";
+      say(lastError, "error");
       break;
   }
 }
@@ -184,6 +187,7 @@ function handleEvent(message) {
 async function startSession() {
   if (sessionState !== "off") return;
   const version = ++sessionVersion;
+  lastError = "";
   sessionState = "starting";
   setSessionUI("starting");
 
@@ -293,7 +297,7 @@ function openSocket(ticket, version) {
       if (event.code === 1008) message = "The session was refused. Check the username and token, then start again.";
       else if (event.code === 1013) message = "All sessions are in use. Wait a moment and start again.";
       else if (event.code === 1009) message = "An audio frame was too large and the session was closed. Start again.";
-      else message = "The connection dropped. Start again when you like.";
+      else message = (event.code === 1000 && lastError) || "The connection dropped. Start again when you like.";
       endSession(message, "error");
       reject(new Error(message));   // settles a still-pending start; a no-op once resolved
     };

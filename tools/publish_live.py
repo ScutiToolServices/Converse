@@ -49,6 +49,7 @@ DEPLOY_PATHS = [
 ]
 PACKAGE_ASSETS = {
     "service/web/index.html", "service/web/talk.js", "service/web/talk.css",
+    "service/web/tools.html", "service/web/tools.js",
     "service/icons/icon.png", "service/icons/service-icon.png",
 }
 PACKAGE_ROOT = PurePosixPath("src/scuti_converse")

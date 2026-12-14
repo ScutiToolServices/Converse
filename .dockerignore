@@ -2,6 +2,16 @@
 !Dockerfile
 !pyproject.toml
 !uv.lock
+!src/
+src/*
+!src/scuti_converse/
+src/scuti_converse/*
+!src/scuti_converse/service/
+src/scuti_converse/service/*
+!src/scuti_converse/service/web/
+src/scuti_converse/service/web/*
+!src/scuti_converse/service/icons/
+src/scuti_converse/service/icons/*
 !src/scuti_converse/*.py
 !src/scuti_converse/service/*.py
 !src/scuti_converse/service/web/*.html

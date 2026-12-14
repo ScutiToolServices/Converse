@@ -49,7 +49,7 @@ button {
 button:hover:not(:disabled) { background: var(--surface); }
 button:active:not(:disabled) { transform: translateY(1px); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
-button.primary:hover:not(:disabled) { filter: brightness(.95); }
+button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(.95); }
 button.small { padding: 6px 10px; font-size: .9rem; }
 button.danger { border-color: var(--error); color: var(--error); }
 button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--error) 10%, var(--bg)); }
@@ -161,6 +161,7 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--surface); }
 .field:first-child { margin-top: 0; }
 .form-row { align-items: start; }
 .form-field { flex: 1 1 240px; }
+.form-row .form-field { margin-top: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
 .row:first-child { margin-top: 0; }
 .result { min-height: 1.5em; margin-top: 10px; overflow-wrap: anywhere; }
@@ -200,6 +201,7 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 dialog h2 { font-size: 1.15rem; margin-bottom: 8px; }
 dialog .row { justify-content: flex-end; margin-top: 20px; }
 dialog button.primary { background: var(--error); border-color: var(--error); color: var(--error-contrast); }
+dialog button.primary:hover:not(:disabled) { background: var(--error); }
 
 /* ---- Narrow screens ---- */
 @media (max-width: 900px) {

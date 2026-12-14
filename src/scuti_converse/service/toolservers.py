@@ -1,145 +1,128 @@
-"""Manage MCP tool servers: list, create, update and delete.
-
-Only ticked tools are used by sessions (via `McpTools(allowed=...)`). Tokens are never sent back."""
+"""The MCP tool servers saved on the admin page. Only ticked tools reach a conversation."""
 from __future__ import annotations
 
-import httpx
-from scuti_tool_common.admin import Backends
+import asyncio
+from collections.abc import Sequence
+from pathlib import Path
+from urllib.parse import urlsplit
 
-from .config import Settings
+from scuti_tool_common.runtime import load, replace
 
+from scuti_converse import EngineFailed, McpTools, ToolSpec
 
 MAX_SERVERS = 10
-MAX_NAME = 60
+MAX_NAME = 64
 MAX_URL = 300
 MAX_TOKEN = 500
+MAX_ENABLED = 256
+_LIST_TIMEOUT_S = 10
 
 
-class ToolServers:
-    """Track MCP tool servers by their addresses.
+class ToolServerStore:
+    """``{name: {"url", "token", "enabled"}}`` in one JSON file.
 
-    Each server is a mapping from server name -> (url, token, enabled_tools). Only ticked tools are used by sessions.
-    Tokens are never sent back (not listed, not in responses).
+    shortcut: the token is stored in clear text because it must be sent as it is, as ToolCommon does for
+    model servers. Upgrade to a secret store if the host is shared.
     """
 
-    def __init__(self, backends: Backends, tickets_store, settings: Settings) -> None:
-        self._backends = backends
-        self._tickets = tickets_store
-        self._settings = settings
-        self._servers: dict[str, dict[str, tuple[str, str, list[str]]]] = {}
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._lock = asyncio.Lock()
 
-    def all(
-        self,
-    ) -> list[dict[str, str | list[str] | list[dict[str, str]] | None]]:
-        """List all tool servers and their tools (if enabled)."""
-        listing: list[dict[str, str | list[str] | list[dict[str, str]] | None]] = []
-        for name, info in self._servers.items():
-            url, token, tools = info
-            rsp: dict[str, str | list] = {"name": name, "url": url, "token_set": bool(token)}
-            if tools:
-                rsp["enabled"] = tools
-                # Load tool specs (names, descriptions) for the admin page.
-                try:
-                    tool_specs = self._list_tools(name, url, token)
-                    rsp["tools"] = [{"name": spec.name, "description": spec.description} for spec in tool_specs]
-                except Exception:
-                    # If listing tools fails, just omit them.
-                    rsp["tools"] = None
-            else:
-                rsp["enabled"] = []
-                rsp["tools"] = None
-            listing.append(rsp)
-        return listing
+    async def all(self) -> dict[str, dict]:
+        return await asyncio.to_thread(load, self._path)
 
-    async def add(
-        self,
-        name: str,
-        url: str,
-        token: str,
-        tools: list[str],
-    ) -> list[dict[str, str | list[str] | None]]:
-        """Add a new tool server (or merge if name already exists)."""
-        import re
-        from scuti_webvalidate import validate_url
+    async def save(self, name: str, url: object, token: object, enabled: object) -> None:
+        """`token` None keeps the saved one, but never carries it to a different address."""
+        name = name.strip()
+        if not 1 <= len(name) <= MAX_NAME or not name.isprintable():
+            raise ValueError(f"The name takes 1 to {MAX_NAME} characters.")
+        url = _address(url)
+        if token is not None and not (isinstance(token, str) and len(token) <= MAX_TOKEN
+                                      and token.isascii() and (not token or token.isprintable())):
+            raise ValueError("That token is not valid.")
+        if (not isinstance(enabled, list) or len(enabled) > MAX_ENABLED
+                or not all(isinstance(tool, str) and len(tool) <= 200 for tool in enabled)):
+            raise ValueError("Send the ticked tools as a list of names.")
+        async with self._lock:
+            servers = await self.all()
+            old = servers.get(name)
+            if old is None and len(servers) >= MAX_SERVERS:
+                raise ValueError(f"At most {MAX_SERVERS} tool servers.")
+            if token is None:
+                token = old["token"] if old and old["url"] == url else ""
+            servers[name] = {"url": url, "token": token, "enabled": sorted(set(enabled))}
+            await asyncio.to_thread(replace, self._path, servers)
 
-        if not isinstance(name, str) or not (1 <= len(name.strip()) <= MAX_NAME):
-            raise ValueError("Server name must be 1-60 non-space characters.")
-        name = name.strip().rstrip()
-        if not name:
-            raise ValueError("Server name cannot be empty.")
-        parts = validate_url(url)
-        if not parts or parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError("Invalid HTTP or HTTPS URL.")
-        url = f"{parts.scheme}://{parts.hostname}:{parts.port or 80}{parts.path}"
-        if len(url) > MAX_URL:
-            raise ValueError("URL is too long.")
-        token = token or ""
-        if not isinstance(token, str) or len(token) > MAX_TOKEN:
-            raise ValueError("Token must be a string (up to 500 characters).")
+    async def delete(self, name: str) -> None:
+        async with self._lock:
+            servers = await self.all()
+            if servers.pop(name, None) is not None:
+                await asyncio.to_thread(replace, self._path, servers)
 
-        if name in self._servers:
-            url, existing_token, existing_tools = self._servers[name]
-            # Merge: url/file-empty keeps the existing; token/file-empty keeps the existing.
-            url = url if token is None else (url if token == "" else url)
-            token = existing_token if token is None else token
-            # Keep only tools that are either new or already ticked.
-            tools = list(set(tools) & set(existing_tools))
+    async def listing(self) -> list[dict]:
+        """What the admin page shows: each server's tools, asked for now. Tokens are never included."""
 
-        self._servers[name] = (url, token, tools)
-        return self.all()
+        async def row(name: str, server: dict) -> dict:
+            tools, error = None, None
+            try:
+                specs = await McpTools(server["url"], server["token"], timeout_s=_LIST_TIMEOUT_S).tools("")
+                tools = [{"name": spec.name, "description": spec.description} for spec in specs]
+            except EngineFailed as failed:
+                error = str(failed)
+            return {"name": name, "url": server["url"], "has_token": bool(server["token"]),
+                    "enabled": server["enabled"], "tools": tools, "error": error}
 
-    async def rename(self, old_name: str, new_name: str) -> list[dict[str, str | list[str] | None]]:
-        """Rename a server (used by the admin page's rename form)."""
-        if not isinstance(new_name, str) or not (1 <= len(new_name.strip()) <= MAX_NAME):
-            raise ValueError("New name must be 1-60 non-space characters.")
-        new_name = new_name.strip().rstrip()
-        if not new_name:
-            raise ValueError("New name cannot be empty.")
-        if new_name not in self._servers:
-            raise ValueError("Server not found.")
-        # Check against other names.
-        existing_names = {n for n in self._servers.keys() if n != old_name}
-        if new_name in existing_names:
-            raise ValueError("Another server with that name exists.")
-        url, token, tools = self._servers.pop(old_name)
-        self._servers[new_name] = (url, token, tools)
-        return self.all()
+        return list(await asyncio.gather(*(row(name, server) for name, server in (await self.all()).items())))
 
-    async def remove(self, name: str) -> list[dict[str, str | list[str] | None]]:
-        """Delete a tool server."""
-        if name not in self._servers:
-            raise ValueError("Server not found.")
-        del self._servers[name]
-        return self.all()
 
-    def _list_tools(
-        self,
-        server_name: str,
-        url: str,
-        token: str,
-    ) -> list[Any]:
-        """List available tools from the server. Deferred model call."""
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamable_http_client
-        from mcp.types import PaginatedRequestParams
-        from scuti_converse.models import ToolSpec
+class SavedTools:
+    """One conversation's ``ToolSource``: reads the saved servers each turn, so a tick applies to the next one."""
 
-        headers = {
-            "Accept-Encoding": "identity",
-            "Authorization": f"Bearer {token}",
-            "X-Internal-Token": token,
-        }
-        async with httpx.AsyncClient(headers=headers, timeout=30.0, follow_redirects=False) as http:
-            async with streamable_http_client(url, http_client=http) as (read, write, _):
-                async with ClientSession(read, write, read_timeout_seconds=30.0) as session:
-                    await session.initialize()
-                    specs: list[ToolSpec] = []
-                    cursor = None
-                    for _ in range(16):
-                        page = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
-                        for tool in page.tools:
-                            specs.append(ToolSpec(tool.name, tool.description or "", dict(tool.inputSchema)))
-                        cursor = page.nextCursor
-                        if cursor is None:
-                            return specs
-                    raise ValueError("The tool server listed too many pages of tools.")
+    def __init__(self, store: ToolServerStore, timeout_s: float) -> None:
+        self._store = store
+        self._timeout_s = timeout_s
+        self._routes: dict[str, McpTools] = {}
+
+    async def tools(self, owner: str) -> Sequence[ToolSpec]:
+        servers = [server for server in (await self._store.all()).values() if server["enabled"]]
+
+        def source(server: dict, timeout_s: float) -> McpTools:
+            return McpTools(server["url"], server["token"], allowed=server["enabled"], timeout_s=timeout_s)
+
+        # Shorter than the session's own limit, so a silent server cannot empty the whole catalog.
+        list_timeout = min(_LIST_TIMEOUT_S, self._timeout_s) * 0.9
+        listed = await asyncio.gather(*(source(server, list_timeout).tools(owner) for server in servers),
+                                      return_exceptions=True)
+        specs: list[ToolSpec] = []
+        self._routes = {}
+        for server, found in zip(servers, listed):
+            if isinstance(found, BaseException):
+                continue  # one server being down must not take the others' tools away
+            caller = source(server, self._timeout_s)
+            for spec in found:
+                if spec.name not in self._routes:
+                    self._routes[spec.name] = caller
+                    specs.append(spec)
+        return specs
+
+    async def call(self, name: str, arguments: dict, owner: str) -> str:
+        source = self._routes.get(name)
+        if source is None:
+            raise EngineFailed("That tool is not enabled.")
+        return await source.call(name, arguments, owner)
+
+
+def _address(url: object) -> str:
+    if not isinstance(url, str):
+        raise ValueError("Enter the server's address.")
+    url = url.strip()
+    try:
+        parts = urlsplit(url)
+        parts.port  # validate the port when present
+    except ValueError:
+        raise ValueError("That address is not valid.") from None
+    if (len(url) > MAX_URL or parts.scheme not in ("http", "https") or not parts.hostname
+            or parts.username or parts.password or parts.query or parts.fragment):
+        raise ValueError("Enter an HTTP or HTTPS address with no username, query or fragment.")
+    return url
