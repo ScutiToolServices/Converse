@@ -4,7 +4,7 @@ Voice agent: a package `scuti_converse` and a service on port 29405. Design: `_p
 
 ## Commands
 
-- Install: `uv sync --extra service` (add `--extra builtin` for the built-in models). Set `UV_CACHE_DIR=D:/User/.uv-cache`.
+- Install: `uv sync --extra service` (add `--extra builtin` for the built-in models). Set `UV_CACHE_DIR=D:/.uv-cache`.
 - Test: `uv run --no-sync pytest -q` (fake models).
 - Run: `uv run --no-sync python -m scuti_converse.service --dotenv`.
 

@@ -30,7 +30,7 @@ goto run
 
 :run
 echo Running Converse locally...
-set "UV_CACHE_DIR=D:/User/.uv-cache"
+set "UV_CACHE_DIR=D:/.uv-cache"
 uv sync --python 3.12 --extra service --extra builtin
 if errorlevel 1 (
     echo uv sync failed. Install uv: winget install astral-sh.uv
