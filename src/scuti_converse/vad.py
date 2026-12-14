@@ -13,7 +13,18 @@ FRAME_BYTES = 16000 * 2 * FRAME_MS // 1000  # 960
 
 
 class Vad(Protocol):
-    def is_speech(self, frame: bytes) -> bool: ...
+    """Protocol for voice activity detection."""
+
+    def is_speech(self, frame: bytes) -> bool:
+        """Check if a 30 ms frame of 16 kHz mono PCM is speech.
+
+        Args:
+            frame: 960 bytes of 16-bit mono PCM.
+
+        Returns:
+            True if the frame contains speech, False otherwise.
+        """
+        ...
 
 
 class EnergyVad:
@@ -24,9 +35,15 @@ class EnergyVad:
     echo cancellation and noise suppression. Put a trained model (Silero VAD) behind `Vad` if that is not enough."""
 
     def __init__(self, threshold: float | Callable[[], float]) -> None:
+        """Initialize the VAD with a threshold.
+
+        Args:
+            threshold: A float between 0 and 1, or a callable that returns one.
+        """
         self._threshold = threshold if callable(threshold) else (lambda: threshold)
 
     def is_speech(self, frame: bytes) -> bool:
+        """Check if the frame is speech based on energy threshold."""
         samples = array.array("h")
         samples.frombytes(frame[: len(frame) // 2 * 2])
         if sys.byteorder == "big":

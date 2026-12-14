@@ -1,42 +1,42 @@
 # Converse: Docker on this PC
 
-Run Converse in Docker Desktop on the machine you work on, so Armory and ember_api on it can reach it.
-
-## Requirements
-
-- Docker with Compose v2.
-- Running speech-to-text, chat and text-to-speech model services, and a token for each made on its own `/admin/` page.
-- The external `citadel_core` network, so Armory and ember_api can reach Converse.
+Needs Docker with Compose v2, the `citadel_core` network (`docker network create citadel_core`) and, for the built-in
+chat model, [Ollama](https://ollama.com) running on this PC.
 
 ## Settings
 
-In `.env` next to `docker-compose.yml` (copy `.env.example`):
+`.env` beside `docker-compose.yml` (copy `.env.example`) holds only what the admin page cannot change:
 
 | Variable | Default | Effect |
 |---|---|---|
-| `SERVICE_HOST` / `SERVICE_PORT` | `127.0.0.1` / `29405` | Listen address (Compose sets the host itself). |
-| `SERVICE_BIND` | see `.env.example` | Docker only: the address the published port listens on. |
-| `SERVICE_ADMIN_PASSWORD` | empty | Unlocks `/admin/`, where you make the callers' tokens, and turns token checks on for `/mcp` and `/api/*`. Required when `SERVICE_HOST` is not loopback. Empty = no page and no checks (loopback only). |
+| `SERVICE_ADMIN_PASSWORD` | empty | Unlocks `/admin/` and turns token checks on. Required for Docker and any non-loopback address. |
+| `SERVICE_HOST` / `SERVICE_PORT` | `127.0.0.1` / `29405` | Listen address outside Docker. |
+| `SERVICE_BIND` | `0.0.0.0` | Docker only: address the port is published on. A loopback value hides it from ServiceHub. |
+| `BUILTIN` | `1` | Docker only: `0` leaves the built-in Whisper and Piper libraries out of the image. |
 
-Everything else (limits, data folder, model connection) is set on the admin page. See `docs/guide-web-ui.md`.
+Everything else is set on the admin page.
 
 ## Start
 
 ```bash
 docker compose up -d --build
-curl http://127.0.0.1:29405/health
 ```
 
-Then open `/admin/`, save a connection for each of the three slots (**Speech to text**, **Chat**, **Text to speech**) under **Model connections**, and press **Test connection** on each.
+Then open `/admin/`, press **Download** for the built-ins or save a server per job, and make a token per caller. From
+inside the container a server on this PC is `http://host.docker.internal:<port>`, not `127.0.0.1`.
+
+Open the talk page at `http://127.0.0.1:29405/`.
 
 ## Updating
 
-`docker compose up -d --build`. Settings, saved connections and stored data live in the data volume and survive it.
+`docker compose up -d --build`. Weights, tokens and settings stay in the `converse_data` volume.
 
 ## Problems
 
 | Symptom | Likely cause |
 |---|---|
-| Calls fail with "not connected" | One of the three model connections is not saved on the admin page yet. |
-| 401 | The caller sends no token in `X-Internal-Token`, or a wrong or revoked one. Make one on `/admin/`. |
-| The service refuses to start | `SERVICE_HOST` is not loopback and `SERVICE_ADMIN_PASSWORD` is empty. |
+| "weights are missing" | Press **Download** on the admin page. |
+| "Ollama server could not be reached" | Start Ollama, or point Chat at another server. |
+| 401 | No token, a wrong token, or no username. |
+| No microphone | Plain http on another host, or a frame without permission. |
+| Refuses to start | Non-loopback address with no `SERVICE_ADMIN_PASSWORD`. |
