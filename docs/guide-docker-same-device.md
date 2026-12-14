@@ -1,6 +1,6 @@
 # Converse: Docker on this PC
 
-Needs Docker with Compose v2, the `citadel_core` network (`docker network create citadel_core`) and, for the built-in
+Needs Docker with Compose v2 and, for the built-in
 chat model, [Ollama](https://ollama.com) running on this PC.
 
 ## Settings
