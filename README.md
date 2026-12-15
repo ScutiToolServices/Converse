@@ -21,9 +21,9 @@ Nothing downloads by itself: press **Download** on the admin page, or call `down
 
 ## Run the service
 
-1. Copy `.env.example` to `.env` and set `SERVICE_ADMIN_PASSWORD`.
+1. Nothing to configure: `.env` is optional and holds no password.
 2. Start it with `run.bat` (this PC) or `docker compose up -d --build`.
-3. Open `/admin/`, download the built-ins or save a server per job, and make a token for each caller.
+3. Open `/admin/`, enter the setup code from the startup log and choose an admin password. Then download the built-ins or save a server per job, and make a token for each caller.
 4. Open `/`, enter a username and the token, and press **Start**.
 
 See [deployment.md](deployment.md) for the ways to run it.
@@ -32,7 +32,7 @@ See [deployment.md](deployment.md) for the ways to run it.
 
 `/admin/` downloads the built-in models, sets a server per job, makes callers' tokens and changes the voice, prompt and
 limits. `/tools` adds MCP tool servers and ticks the tools the agent may call. See
-[docs/guide-web-ui.md](docs/guide-web-ui.md).
+the [admin setup guide](docs/guide-web-ui.md#admin-setup) for first-run setup and `reset-password`.
 
 ## Service API
 
@@ -42,6 +42,8 @@ limits. `/tools` adds MCP tool servers and ticks the tools the agent may call. S
 | `WS /ws?ticket=...` | ticket | A conversation, for browsers |
 | `WS /api/converse` | token, `X-Requester-Username` | A conversation, for programs |
 | `GET /health` | nothing | `{"ok": true, "ready": bool}` |
+
+After setup, `/api` and `/mcp` always need a caller token in `X-Internal-Token`. Browser clients use the token to get a ticket before connecting to `/ws`.
 
 The client sends 16 kHz mono 16-bit PCM as binary frames and `{"type": "stop"}` to end. The server sends JSON events
 (`ready`, `speech_start`, `interrupted`, `transcript`, `reply_text`, `tool`, `audio`, `turn_end`, `error`) and the

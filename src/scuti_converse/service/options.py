@@ -35,13 +35,11 @@ def schema(base: Settings) -> list[Setting]:
             for key, label, kind, low, high, text in _ROWS]
 
 
-def make_config(base: Settings) -> Config | None:
-    """No admin password, no admin page: the start-up values stay."""
-    return Config(base.data_dir / "settings.json", schema(base)) if base.admin_password.strip() else None
+def make_config(base: Settings) -> Config:
+    """Saved runtime settings, always available on the admin page."""
+    return Config(base.data_dir / "settings.json", schema(base))
 
 
-def live(base: Settings, config: Config | None):
-    if config is None:
-        return base
+def live(base: Settings, config: Config):
     convert = {"int": int, "float": float, "text": str}
     return LiveSettings(base, config, {key: (key, convert[kind]) for key, _, kind, *_ in _ROWS})

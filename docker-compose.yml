@@ -1,6 +1,6 @@
 # Converse voice agent service.
-# Start:  docker compose up -d --build        (programs connect at ws://converse:29405/api/converse)
-# Needs a .env next to this file with SERVICE_ADMIN_PASSWORD; create the callers' tokens on /admin/. See .env.example.
+# Start:  docker compose up -d --build        (programs connect at ws://host.docker.internal:29405/api/converse)
+# Set the admin password on first run at /admin/ with the setup code printed in the logs, then create callers' tokens there.
 # No model weights in the image: the Download button pulls the built-ins into the /data volume.
 
 name: converse
@@ -14,7 +14,6 @@ services:
         BUILTIN: ${BUILTIN:-1}
     restart: unless-stopped
     environment:
-      SERVICE_ADMIN_PASSWORD: ${SERVICE_ADMIN_PASSWORD:?set SERVICE_ADMIN_PASSWORD in .env}
       SERVICE_DATA_DIR: /data
       SERVICE_HOST: 0.0.0.0
       SERVICE_PORT: 29405
@@ -27,14 +26,6 @@ services:
       interval: 15s
       timeout: 6s
       start_period: 30s
-    networks: [citadel]
 
 volumes:
   converse_data:
-
-networks:
-  # Join the Citadel stack's network so armory/ember_api can reach http://converse:29405. Start the Citadel stack first:
-  # it creates this network.
-  citadel:
-    name: citadel_core
-    external: true
