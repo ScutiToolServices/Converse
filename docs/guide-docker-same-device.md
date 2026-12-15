@@ -5,7 +5,7 @@ chat model, [Ollama](https://ollama.com) running on this PC.
 
 ## Settings
 
-`.env` beside `docker-compose.yml` (copy `.env.example`) holds only what the admin page cannot change:
+For optional startup overrides, copy `.env.example` to `.env` beside `docker-compose.yml`:
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -21,7 +21,7 @@ Everything else is set on the admin page.
 docker compose up -d --build
 ```
 
-Then open `/admin/`, press **Download** for the built-ins or save a server per job, and make a token per caller. From
+Complete [admin setup](guide-web-ui.md#admin-setup), then press **Download** for the built-ins or save a server per job, and make a token per caller. From
 inside the container a server on this PC is `http://host.docker.internal:<port>`, not `127.0.0.1`.
 
 Open the talk page at `http://127.0.0.1:29405/`.
@@ -36,6 +36,6 @@ Open the talk page at `http://127.0.0.1:29405/`.
 |---|---|
 | "weights are missing" | Press **Download** on the admin page. |
 | "Ollama server could not be reached" | Start Ollama, or point Chat at another server. |
+| 403 on `/api` or `/mcp` | Complete [admin setup](guide-web-ui.md#admin-setup) first. |
 | 401 | No token, a wrong token, or no username. |
 | No microphone | Plain http on another host, or a frame without permission. |
-| Every call answers 403 | First-run setup is not done. Open `/admin/`, enter the setup code from the startup log and choose an admin password. |

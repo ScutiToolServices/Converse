@@ -10,6 +10,8 @@ uv sync --python 3.12 --extra service
 uv run --no-sync python -m scuti_converse.service --dotenv
 ```
 
+Complete [admin setup](guide-web-ui.md#admin-setup) with the code from the console.
+
 Stop with Ctrl+C. Settings are listed in [guide-docker-same-device.md](guide-docker-same-device.md#settings).
 
 ## Tests
