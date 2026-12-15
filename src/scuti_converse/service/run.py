@@ -9,7 +9,7 @@ from .app import build_app
 from .config import load_settings
 
 
-def serve(app, *, show_admin: bool, **options) -> None:
+def serve(app, **options) -> None:
     """uvicorn.run, plus the page links under uvicorn's own "running on" line."""
 
     class Server(uvicorn.Server):
@@ -18,8 +18,7 @@ def serve(app, *, show_admin: bool, **options) -> None:
             host = "127.0.0.1" if self.config.host in ("0.0.0.0", "::") else self.config.host
             if self.started:
                 print(f"INFO:     Talk page: http://{host}:{self.config.port}/", flush=True)
-                if show_admin:
-                    print(f"INFO:     Admin page: http://{host}:{self.config.port}/admin/", flush=True)
+                print(f"INFO:     Admin page: http://{host}:{self.config.port}/admin/", flush=True)
 
     Server(uvicorn.Config(app, **options)).run()
 
@@ -34,12 +33,8 @@ def main() -> None:
         else:
             print(".env: no file in the service folder", flush=True)
     settings = load_settings()
-    if settings.exposed_without_auth:
-        sys.exit("Converse refuses to start: SERVICE_HOST is not a loopback address and SERVICE_ADMIN_PASSWORD is "
-                 "empty (it unlocks the admin page).")
     # ws_max_size bounds a frame before it is buffered; the admin page's limit is checked after.
-    serve(build_app(settings), show_admin=bool(settings.admin_password.strip()), host=settings.host,
-          port=settings.port, log_level="info", ws_max_size=512_000)
+    serve(build_app(settings), host=settings.host, port=settings.port, log_level="info", ws_max_size=512_000)
 
 
 if __name__ == "__main__":

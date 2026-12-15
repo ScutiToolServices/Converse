@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 from scuti_tool_common.admin import Backends, Slot, Usage, mount_admin, register
+from scuti_tool_common.admin_auth import AdminAuth, AttemptGate, AuthError
 from scuti_tool_common.middleware import TokenMiddleware
 from scuti_tool_common.runtime import Config
 from scuti_tool_common.tokens import TokenStore
@@ -55,14 +55,11 @@ def _username(headers) -> str:
 
 def build_app(settings: Settings, config: Config | None = None, models=None) -> Starlette:
     """Build the service. ``models`` replaces the model connectors (used by tests)."""
-    if settings.exposed_without_auth:
-        raise ValueError("Converse refuses to start: an exposed bind requires SERVICE_ADMIN_PASSWORD.")
-    admin_password = settings.admin_password
-    secured = bool(admin_password.strip())
-    if secured and config is None:
-        config = make_config(settings)
     data_dir = settings.data_dir
-    settings = live(settings, config if secured else None)
+    auth = AdminAuth(data_dir)
+    if config is None:
+        config = make_config(settings)
+    settings = live(settings, config)
     backends = Backends(data_dir / "backends.json")
     tokens = TokenStore(data_dir / "tokens.json", "converse_")
     usage = Usage()
@@ -94,46 +91,54 @@ def build_app(settings: Settings, config: Config | None = None, models=None) -> 
         return [*await models.describe(),
                 {"label": "Conversations now", "value": f"{talk.active} of {settings.max_sessions}"}]
 
-    if secured:
-        register(
-            mcp, connect=CONNECT, service="Converse", admin_password=admin_password, usage=usage,
-            backends=backends, tokens=tokens, status=status, config=config, download=models.download,
-            slots=[
-                Slot(STT, "Speech to text", "Empty runs the built-in Whisper model. Or LocalRouter (or compatible) "
-                     "or OpenAI.", probe(STT), _HINT, apis=APIS[STT]),
-                Slot(CHAT, "Chat", "Empty runs the built-in LFM3 model on your Ollama server. Or LocalRouter "
-                     "(or compatible), OpenAI or Anthropic.", probe(CHAT), _HINT, apis=APIS[CHAT]),
-                Slot(SPEECH, "Speech", "Empty runs the built-in Piper voices. Or LocalRouter (or compatible) "
-                     "or OpenAI.", probe(SPEECH), _HINT, apis=APIS[SPEECH]),
-            ],
-        )
+    register(
+        mcp, connect=CONNECT, service="Converse", auth=auth, usage=usage,
+        backends=backends, tokens=tokens, status=status, config=config, download=models.download,
+        slots=[
+            Slot(STT, "Speech to text", "Empty runs the built-in Whisper model. Or LocalRouter (or compatible) "
+                 "or OpenAI.", probe(STT), _HINT, apis=APIS[STT]),
+            Slot(CHAT, "Chat", "Empty runs the built-in LFM3 model on your Ollama server. Or LocalRouter "
+                 "(or compatible), OpenAI or Anthropic.", probe(CHAT), _HINT, apis=APIS[CHAT]),
+            Slot(SPEECH, "Speech", "Empty runs the built-in Piper voices. Or LocalRouter (or compatible) "
+                 "or OpenAI.", probe(SPEECH), _HINT, apis=APIS[SPEECH]),
+        ],
+    )
+    password_gate = AttemptGate()
 
-        def denied(request: Request) -> Response | None:
-            given = request.headers.get("x-admin-password", "").encode("utf-8")
-            if not hmac.compare_digest(given, admin_password.encode("utf-8")):
-                return JSONResponse({"message": "Wrong admin password."}, status_code=401)
-            return None
+    async def denied(request: Request) -> Response | None:
+        if await asyncio.to_thread(auth.needs_setup):
+            return JSONResponse({"detail": "Admin setup is required. Set it up on /admin/ first."}, status_code=401)
+        given = request.headers.get("x-admin-password", "")
+        if not given:
+            return JSONResponse({"detail": "Admin sign-in required."}, status_code=401)
+        try:
+            await password_gate.check(lambda: auth.check_password(given))
+        except AuthError as error:
+            return JSONResponse({"detail": str(error)}, status_code=error.status)
+        return None
 
-        @mcp.custom_route("/admin/tool-servers", methods=["GET"])
-        async def list_servers(request: Request) -> Response:
-            return denied(request) or JSONResponse({"servers": await tool_servers.listing()})
+    @mcp.custom_route("/admin/tool-servers", methods=["GET"])
+    async def list_servers(request: Request) -> Response:
+        if (refused := await denied(request)) is not None:
+            return refused
+        return JSONResponse({"servers": await tool_servers.listing()})
 
-        @mcp.custom_route("/admin/tool-servers/{name}", methods=["PUT", "DELETE"])
-        async def change_server(request: Request) -> Response:
-            if (refused := denied(request)) is not None:
-                return refused
-            name = request.path_params["name"]
-            if request.method == "DELETE":
-                await tool_servers.delete(name)
-            else:
-                try:
-                    body = await request.json()
-                    if not isinstance(body, dict):
-                        raise ValueError("Send a JSON object.")
-                    await tool_servers.save(name, body.get("url"), body.get("token"), body.get("enabled", []))
-                except ValueError as error:
-                    return JSONResponse({"message": str(error)}, status_code=422)
-            return JSONResponse({"servers": await tool_servers.listing()})
+    @mcp.custom_route("/admin/tool-servers/{name}", methods=["PUT", "DELETE"])
+    async def change_server(request: Request) -> Response:
+        if (refused := await denied(request)) is not None:
+            return refused
+        name = request.path_params["name"]
+        if request.method == "DELETE":
+            await tool_servers.delete(name)
+        else:
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise ValueError("Send a JSON object.")
+                await tool_servers.save(name, body.get("url"), body.get("token"), body.get("enabled", []))
+            except ValueError as error:
+                return JSONResponse({"message": str(error)}, status_code=422)
+        return JSONResponse({"servers": await tool_servers.listing()})
 
     app = mcp.streamable_http_app()
 
@@ -165,11 +170,11 @@ def build_app(settings: Settings, config: Config | None = None, models=None) -> 
     @asynccontextmanager
     async def lifespan(application: Starlette):
         await asyncio.to_thread(data_dir.mkdir, parents=True, exist_ok=True)
+        await auth.log_setup_code(logging.getLogger(__name__))
         async with session_lifespan(application) as state:
             yield state
 
     app.router.lifespan_context = lifespan
-    if secured:
-        mount_admin(app, override_dir=ICONS_DIR)
-    app.add_middleware(TokenMiddleware, tokens=tokens if secured else None)
+    mount_admin(app, override_dir=ICONS_DIR)
+    app.add_middleware(TokenMiddleware, tokens=tokens, auth=auth)
     return app

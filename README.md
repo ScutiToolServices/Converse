@@ -21,9 +21,9 @@ Nothing downloads by itself: press **Download** on the admin page, or call `down
 
 ## Run the service
 
-1. Copy `.env.example` to `.env` and set `SERVICE_ADMIN_PASSWORD`.
+1. Nothing to configure: `.env` is optional and holds no password.
 2. Start it with `run.bat` (this PC) or `docker compose up -d --build`.
-3. Open `/admin/`, download the built-ins or save a server per job, and make a token for each caller.
+3. Open `/admin/`, enter the setup code from the startup log and choose an admin password. Then download the built-ins or save a server per job, and make a token for each caller.
 4. Open `/`, enter a username and the token, and press **Start**.
 
 See [deployment.md](deployment.md) for the ways to run it.

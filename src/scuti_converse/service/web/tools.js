@@ -52,13 +52,8 @@ async function adminApi(path, { method = "GET", body } = {}) {
   let data = null;
   try { data = await response.json(); } catch { data = null; }
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      throw new Error("The admin password is missing or wrong.");
-    }
-    const message = data && typeof data.message === "string" && data.message
-      ? data.message
-      : `Request failed (${response.status}).`;
-    throw new Error(message);
+    const message = data && (data.detail || data.message);
+    throw new Error(typeof message === "string" && message ? message : `Request failed (${response.status}).`);
   }
   if (!data || typeof data !== "object" || !Array.isArray(data.servers)) {
     throw new Error("The service reply was not readable.");

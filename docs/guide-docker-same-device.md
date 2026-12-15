@@ -9,7 +9,6 @@ chat model, [Ollama](https://ollama.com) running on this PC.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `SERVICE_ADMIN_PASSWORD` | empty | Unlocks `/admin/` and turns token checks on. Required for Docker and any non-loopback address. |
 | `SERVICE_HOST` / `SERVICE_PORT` | `127.0.0.1` / `29405` | Listen address outside Docker. |
 | `SERVICE_BIND` | `0.0.0.0` | Docker only: address the port is published on. A loopback value hides it from ServiceHub. |
 | `BUILTIN` | `1` | Docker only: `0` leaves the built-in Whisper and Piper libraries out of the image. |
@@ -39,4 +38,4 @@ Open the talk page at `http://127.0.0.1:29405/`.
 | "Ollama server could not be reached" | Start Ollama, or point Chat at another server. |
 | 401 | No token, a wrong token, or no username. |
 | No microphone | Plain http on another host, or a frame without permission. |
-| Refuses to start | Non-loopback address with no `SERVICE_ADMIN_PASSWORD`. |
+| Every call answers 403 | First-run setup is not done. Open `/admin/`, enter the setup code from the startup log and choose an admin password. |

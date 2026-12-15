@@ -7,7 +7,6 @@ from pathlib import Path
 
 from scuti_converse import SessionOptions
 
-LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _SESSION = SessionOptions()
 
 
@@ -18,7 +17,6 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 29405
     data_dir: Path = Path(".data")
-    admin_password: str = ""
     ollama_url: str = "http://127.0.0.1:11434"
     system_prompt: str = _SESSION.system_prompt
     temperature: float = _SESSION.temperature
@@ -39,11 +37,6 @@ class Settings:
     idle_s: int = 60
     max_frame_bytes: int = 64_000
 
-    @property
-    def exposed_without_auth(self) -> bool:
-        """Beyond loopback with no admin password there are no tokens, so anyone could talk to it."""
-        return not self.admin_password.strip() and self.host not in LOOPBACK_HOSTS
-
 
 def load_settings() -> Settings:
     env = os.environ.get
@@ -51,6 +44,5 @@ def load_settings() -> Settings:
         host=env("SERVICE_HOST", "127.0.0.1"),
         port=int(env("SERVICE_PORT", "29405")),
         data_dir=Path(env("SERVICE_DATA_DIR") or ".data"),
-        admin_password=env("SERVICE_ADMIN_PASSWORD", ""),
         ollama_url=env("SERVICE_OLLAMA_URL") or "http://127.0.0.1:11434",
     )

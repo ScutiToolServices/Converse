@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketDisconnect
 from scuti_converse import (AnthropicChat, ChatDelta, HttpSpeaker, OllamaChat, OpenAITranscriber, PiperSpeaker,
                             SpeechChunk, WhisperTranscriber)
 from scuti_converse.service.app import build_app
+from scuti_tool_common.admin_auth import AdminAuth
 from scuti_converse.service.backend import Models
 from scuti_converse.service.config import Settings
 from scuti_converse.service.toolservers import ToolServerStore
@@ -19,7 +20,7 @@ from scuti_tool_common.admin import Backends
 
 LOUD = array.array("h", [10000] * 480).tobytes()
 QUIET = bytes(960)
-ADMIN = {"X-Admin-Password": "pw"}
+ADMIN = {"X-Admin-Password": "test-admin-pass"}
 
 
 class Fake:
@@ -55,7 +56,9 @@ class FakeModels:
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(build_app(Settings(data_dir=tmp_path, admin_password="pw"), models=FakeModels())) as test:
+    auth = AdminAuth(tmp_path)
+    assert auth.setup(auth.reset_password(), ADMIN["X-Admin-Password"])
+    with TestClient(build_app(Settings(data_dir=tmp_path), models=FakeModels())) as test:
         yield test
 
 
@@ -147,3 +150,15 @@ def test_built_in_models_by_default_and_saved_servers_swap_in(tmp_path):
     backends.set("chat", "https://api.anthropic.com", "k", api="anthropic", model="m")
     backends.set("speech", "http://127.0.0.1:1", "k")
     assert asyncio.run(types()) == (OpenAITranscriber, AnthropicChat, HttpSpeaker)
+
+
+def test_tool_servers_stay_closed_before_setup_and_limit_guesses(tmp_path):
+    with TestClient(build_app(Settings(host="0.0.0.0", data_dir=tmp_path), models=FakeModels())) as test:
+        refused = test.get("/admin/tool-servers", headers=ADMIN)
+        assert refused.status_code == 401 and "/admin/" in refused.json()["detail"]
+        auth = AdminAuth(tmp_path)
+        assert auth.setup(auth.reset_password(), ADMIN["X-Admin-Password"])
+        assert test.get("/admin/tool-servers", headers=ADMIN).status_code == 200
+        wrong = {"X-Admin-Password": "not-the-password"}
+        codes = [test.get("/admin/tool-servers", headers=wrong).status_code for _ in range(6)]
+        assert codes == [401] * 5 + [429]

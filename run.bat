@@ -6,6 +6,7 @@ REM DESCRIPTION: Voice agent MCP server for Citadel and Ember.
 cd /d "%~dp0" || exit /b 1
 if /i "%~1"=="run" goto run
 if /i "%~1"=="docker" goto run_docker
+if /i "%~1"=="reset" goto reset
 if /i "%~1"=="deploy" goto deploy
 if /i "%~1"=="release" goto release
 
@@ -17,11 +18,13 @@ echo   1  Run here ^(local^)
 echo   2  Run in Docker
 echo   3  Deploy ^(publish code, push .env^)
 echo   4  Publish a release
+echo   5  Reset the admin password
 echo   Q  Quit
 echo.
-choice /c 1234Q /n /m "What do you want to do? "
+choice /c 12345Q /n /m "What do you want to do? "
 if errorlevel 255 exit /b 1
-if errorlevel 5 exit /b 0
+if errorlevel 6 exit /b 0
+if errorlevel 5 goto reset
 if errorlevel 4 goto release
 if errorlevel 3 goto deploy
 if errorlevel 2 goto run_docker
@@ -48,6 +51,18 @@ docker compose up -d --build
 set "RC=%errorlevel%"
 pause
 exit /b %RC%
+
+:reset
+echo   1  The local service ^(.data^)
+echo   2  The Docker service
+choice /c 12 /n /m "Which one? "
+if errorlevel 2 (
+    docker compose exec converse python -m scuti_converse.service.reset_password
+) else (
+    uv run --no-sync python -m scuti_converse.service.reset_password --dotenv
+)
+pause
+exit /b 0
 
 rem ---- Deploy: publish code to the live branch or explicitly transfer .env to the server over SSH.
 rem The server refuses root over ssh, so we log in as a normal user. If the copy cannot write,
@@ -151,4 +166,4 @@ if not errorlevel 1 exit /b 1
 py -3 "tools\publish_live.py" --release || (pause & exit /b 1)
 echo Releases: https://github.com/ScutiToolServices/Converse/releases
 pause
-exit /b 0
+exit /b 0
